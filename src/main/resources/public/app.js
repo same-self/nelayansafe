@@ -48,6 +48,28 @@ function formatStatus(status) {
   return String(status || "UNKNOWN").replaceAll("_", " ");
 }
 
+const FORECAST_SOURCE_LABELS = {
+  LIVE_BMKG: "Live BMKG",
+  OFFLINE_CACHE: "Offline cache",
+  SIMULATED_STORM: "Simulated",
+};
+
+function formatForecastSource(c) {
+  if (!c.forecastSource) return "Not recorded";
+  const label = FORECAST_SOURCE_LABELS[c.forecastSource] || c.forecastSource;
+  const h = c.forecastAgeHours;
+  if (!Number.isFinite(h) || h <= 0) return label;
+  return `${label}, ${h >= 48 ? `${Math.floor(h / 24)} d` : `${h} h`} old`;
+}
+
+function renderForecastProvenanceCell(c) {
+  const source = escapeHtml(formatForecastSource(c));
+  if (!c.provisionalReason) {
+    return `<span class="muted">${source}</span>`;
+  }
+  return `<span class="status-pill pill-CAUTION" title="${escapeHtml(c.provisionalReason)}">PROVISIONAL</span> <small class="muted">${source}</small>`;
+}
+
 function statusPillClass(status) {
   if (status === "SAFE" || status === "CAUTION" || status === "DO_NOT_SAIL") {
     return `status-pill pill-${status}`;
@@ -1560,7 +1582,8 @@ async function submitClearance() {
         </div>
         <div class="clearance-result-body">
           <p><strong>${escapeHtml(c.vesselName)}</strong> (${escapeHtml(c.vesselType)}) cleared for voyage along <strong>${escapeHtml((c.routeZoneCodes || []).join(" → "))}</strong>.</p>
-          <p>Status: <span class="${statusPillClass(c.safetyStatus)}">${escapeHtml(formatStatus(c.safetyStatus))}</span> &bull; Risk Score: <strong>${escapeHtml(c.riskScore)}/100</strong> &bull; Departure Timezone: <strong>${escapeHtml(depTz)}</strong> &bull; Issued: <strong>${escapeHtml(c.issuedTimestampLocal)}</strong></p>
+          <p>Status: <span class="${statusPillClass(c.safetyStatus)}">${escapeHtml(formatStatus(c.safetyStatus))}</span> &bull; Risk Score: <strong>${escapeHtml(c.riskScore)}/100</strong> &bull; Departure Timezone: <strong>${escapeHtml(depTz)}</strong> &bull; Issued: <strong>${escapeHtml(c.issuedTimestampLocal)}</strong> &bull; Forecast: <strong>${escapeHtml(formatForecastSource(c))}</strong></p>
+          ${c.provisionalReason ? `<p class="clearance-provisional"><span class="status-pill pill-CAUTION">PROVISIONAL</span> ${escapeHtml(c.provisionalReason)}</p>` : ""}
         </div>
       </div>
     `;
@@ -1600,7 +1623,7 @@ async function loadClearanceLogs() {
     if (clearances.length === 0) {
       tbody.innerHTML = `
         <tr class="empty-state-row">
-          <td colspan="7">No sailing clearances issued yet. Request a clearance above to save a persistent log entry.</td>
+          <td colspan="8">No sailing clearances issued yet. Request a clearance above to save a persistent log entry.</td>
         </tr>
       `;
       return;
@@ -1616,6 +1639,7 @@ async function loadClearanceLogs() {
         <td>${escapeHtml((c.routeZoneCodes || []).join(" → "))}</td>
         <td><strong>${escapeHtml(c.riskScore)}</strong>/100</td>
         <td><span class="${statusPillClass(c.safetyStatus)}">${escapeHtml(formatStatus(c.safetyStatus))}</span></td>
+        <td>${renderForecastProvenanceCell(c)}</td>
       `;
       tbody.appendChild(tr);
     });
@@ -1623,7 +1647,7 @@ async function loadClearanceLogs() {
     if (countBadge) countBadge.textContent = "0 records";
     tbody.innerHTML = `
       <tr class="empty-state-row">
-        <td colspan="7">Unable to load clearance logs: ${escapeHtml(err.message)}</td>
+        <td colspan="8">Unable to load clearance logs: ${escapeHtml(err.message)}</td>
       </tr>
     `;
   }

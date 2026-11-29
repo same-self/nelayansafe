@@ -344,6 +344,13 @@ input:focus, select:focus { outline: 2px solid var(--accent); border-color: tran
 .pill-SAFE { background: var(--safe); color: #052016; }
 .pill-CAUTION { background: var(--caution); color: #241602; }
 .pill-DO_NOT_SAIL { background: #dc2626; color: #ffffff; }
+.clearance-provisional {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--caution);
+  background: var(--surface-alt);
+  border-radius: 6px;
+}
 .pill-NEUTRAL { background: var(--surface-alt); color: var(--muted); border: 1px solid var(--border); }
 
 .toggle-pill {

@@ -32,7 +32,7 @@ public class BmkgMarineApiService {
     public static final String DEFAULT_BASE_URL = "https://maritim.bmkg.go.id/marine2026-data";
     private static final long CATALOG_CACHE_TTL_MINUTES = 360L; // 6 hours
     private static final long FORECAST_CACHE_TTL_MINUTES = 15L; // 15 minutes
-    private static final DateTimeFormatter BMKG_TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm 'UTC'");
+    private static final DateTimeFormatter BMKG_TIME_FMT = MarineForecastSlot.TIME_UTC_FORMAT;
 
     private final HttpClient httpClient;
     private final String baseUrl;
@@ -230,15 +230,12 @@ public class BmkgMarineApiService {
         long smallestDiffMinutes = Long.MAX_VALUE;
 
         for (MarineForecastSlot slot : slots) {
-            try {
-                LocalDateTime ldt = LocalDateTime.parse(slot.getTimeUtc(), BMKG_TIME_FMT);
-                Instant slotInstant = ldt.toInstant(ZoneOffset.UTC);
-                long diff = Math.abs(Duration.between(now, slotInstant).toMinutes());
-                if (diff < smallestDiffMinutes) {
-                    smallestDiffMinutes = diff;
-                    bestByTimestamp = slot;
-                }
-            } catch (Exception ignored) {
+            Instant slotInstant = slot.parseTimeUtc().orElse(null);
+            if (slotInstant == null) continue;
+            long diff = Math.abs(Duration.between(now, slotInstant).toMinutes());
+            if (diff < smallestDiffMinutes) {
+                smallestDiffMinutes = diff;
+                bestByTimestamp = slot;
             }
         }
 
@@ -254,16 +251,15 @@ public class BmkgMarineApiService {
         int smallestCircularDiff = Integer.MAX_VALUE;
 
         for (MarineForecastSlot slot : slots) {
-            try {
-                LocalDateTime ldt = LocalDateTime.parse(slot.getTimeUtc(), BMKG_TIME_FMT);
-                int slotMinuteOfDay = ldt.getHour() * 60 + ldt.getMinute();
-                int rawDiff = Math.abs(nowMinuteOfDay - slotMinuteOfDay);
-                int circularDiff = Math.min(rawDiff, (24 * 60) - rawDiff);
-                if (circularDiff < smallestCircularDiff) {
-                    smallestCircularDiff = circularDiff;
-                    bestByTimeOfDay = slot;
-                }
-            } catch (Exception ignored) {
+            Instant slotInstant = slot.parseTimeUtc().orElse(null);
+            if (slotInstant == null) continue;
+            ZonedDateTime slotUtc = slotInstant.atZone(ZoneOffset.UTC);
+            int slotMinuteOfDay = slotUtc.getHour() * 60 + slotUtc.getMinute();
+            int rawDiff = Math.abs(nowMinuteOfDay - slotMinuteOfDay);
+            int circularDiff = Math.min(rawDiff, (24 * 60) - rawDiff);
+            if (circularDiff < smallestCircularDiff) {
+                smallestCircularDiff = circularDiff;
+                bestByTimeOfDay = slot;
             }
         }
         return bestByTimeOfDay;
