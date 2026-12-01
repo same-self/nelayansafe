@@ -344,6 +344,13 @@ input:focus, select:focus { outline: 2px solid var(--accent); border-color: tran
 .pill-SAFE { background: var(--safe); color: #052016; }
 .pill-CAUTION { background: var(--caution); color: #241602; }
 .pill-DO_NOT_SAIL { background: #dc2626; color: #ffffff; }
+.clearance-provisional {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--caution);
+  background: var(--surface-alt);
+  border-radius: 6px;
+}
 .pill-NEUTRAL { background: var(--surface-alt); color: var(--muted); border: 1px solid var(--border); }
 
 .toggle-pill {
@@ -838,6 +845,32 @@ input:focus, select:focus { outline: 2px solid var(--accent); border-color: tran
 .segment-bottleneck-CAUTION { border-color: var(--caution); }
 .segment-bottleneck-DO_NOT_SAIL { border-color: var(--danger); }
 
+.segment-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.35rem;
+}
+.stale-tag {
+  display: inline-block;
+  padding: 0.22rem 0.55rem;
+  border-radius: 6px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  background: var(--caution-bg);
+  color: var(--caution);
+}
+.stale-note {
+  margin: 0.6rem 0 0;
+  padding: 0.5rem 0.75rem;
+  border-left: 3px solid var(--caution);
+  border-radius: 6px;
+  background: var(--caution-bg);
+  color: var(--text);
+  font-size: 0.88rem;
+  font-weight: 600;
+}
 .bottleneck-badge {
   display: inline-block;
   padding: 0.22rem 0.55rem;

@@ -147,7 +147,7 @@ public class NelayanSafeWebServer {
             return;
         }
         try {
-            JsonObject body = JsonParser.parseString(readBody(ex)).getAsJsonObject();
+            JsonObject body = parseJsonObjectBody(readBody(ex));
             Vessel vessel = vesselFromJson(body);
             List<String> codes = readAreaCodes(body);
             boolean refresh = getBool(body, "refresh", false);
@@ -157,7 +157,8 @@ public class NelayanSafeWebServer {
             sendJson(ex, 200, Map.of("success", true, "routeEvaluation", routeEval));
         } catch (BmkgApiUnavailableException e) {
             sendError(ex, 503, e.getClass().getSimpleName(), e.getMessage());
-        } catch (IllegalArgumentException | JsonParseException | IllegalStateException e) {
+        } catch (IllegalArgumentException | JsonParseException | IllegalStateException
+                 | UnsupportedOperationException | ClassCastException e) {
             sendError(ex, 400, e.getClass().getSimpleName(), e.getMessage());
         } catch (Exception e) {
             sendError(ex, 500, e.getClass().getSimpleName(), e.getMessage());
@@ -171,7 +172,7 @@ public class NelayanSafeWebServer {
             return;
         }
         try {
-            JsonObject body = JsonParser.parseString(readBody(ex)).getAsJsonObject();
+            JsonObject body = parseJsonObjectBody(readBody(ex));
             Vessel vessel = vesselFromJson(body);
             int crewCount = parseRequiredIntOrDefault(body, "crewCount", 1);
             List<String> codes = readAreaCodes(body);
@@ -194,7 +195,8 @@ public class NelayanSafeWebServer {
             sendError(ex, 422, e.getClass().getSimpleName(), e.getMessage());
         } catch (BmkgApiUnavailableException e) {
             sendError(ex, 503, e.getClass().getSimpleName(), e.getMessage());
-        } catch (IllegalArgumentException | JsonParseException | IllegalStateException e) {
+        } catch (IllegalArgumentException | JsonParseException | IllegalStateException
+                 | UnsupportedOperationException | ClassCastException e) {
             sendError(ex, 400, e.getClass().getSimpleName(), e.getMessage());
         } catch (Exception e) {
             sendError(ex, 500, e.getClass().getSimpleName(), e.getMessage());
@@ -270,11 +272,25 @@ public class NelayanSafeWebServer {
         if (body.has("areaCodes") && body.get("areaCodes").isJsonArray()) {
             JsonArray arr = body.getAsJsonArray("areaCodes");
             for (JsonElement el : arr) {
+                if (!el.isJsonPrimitive() || !el.getAsJsonPrimitive().isString()) {
+                    throw new IllegalArgumentException("Field 'areaCodes' must be an array of sea zone code strings.");
+                }
                 String c = el.getAsString().trim();
                 if (!c.isBlank()) codes.add(c);
             }
         }
         return codes;
+    }
+
+    private JsonObject parseJsonObjectBody(String raw) {
+        if (raw == null || raw.isBlank()) {
+            throw new IllegalArgumentException("Request body must be a JSON object.");
+        }
+        JsonElement parsed = JsonParser.parseString(raw);
+        if (!parsed.isJsonObject()) {
+            throw new IllegalArgumentException("Request body must be a JSON object.");
+        }
+        return parsed.getAsJsonObject();
     }
 
     private boolean getBool(JsonObject obj, String key, boolean def) {

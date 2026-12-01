@@ -1,6 +1,16 @@
 package com.nelayansafe.model;
 
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.util.Optional;
+
 public class MarineForecastSlot {
+    /** BMKG slot timestamp format, e.g. "2026-11-21 04:00 UTC". */
+    public static final DateTimeFormatter TIME_UTC_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm 'UTC'");
+
     private String timeUtc;
     private String timeLocal;
     private String weather;
@@ -33,6 +43,16 @@ public class MarineForecastSlot {
         this.waveHeight = waveHeight;
         this.currentTo = currentTo;
         this.currentSpeed = currentSpeed;
+    }
+
+    /** Parses {@link #getTimeUtc()} into an Instant; empty when the timestamp is missing or malformed. */
+    public Optional<Instant> parseTimeUtc() {
+        if (timeUtc == null || timeUtc.isBlank()) return Optional.empty();
+        try {
+            return Optional.of(LocalDateTime.parse(timeUtc.trim(), TIME_UTC_FORMAT).toInstant(ZoneOffset.UTC));
+        } catch (DateTimeParseException e) {
+            return Optional.empty();
+        }
     }
 
     public String getTimeUtc() { return timeUtc; }

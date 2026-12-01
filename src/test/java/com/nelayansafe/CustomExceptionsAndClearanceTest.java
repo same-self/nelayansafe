@@ -20,11 +20,30 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class CustomExceptionsAndClearanceTest {
+
+    /** Slots in the helper below are stamped 2026-11-21 04:00 UTC; this clock is 30 minutes later. */
+    private static final Clock FRESH_CLOCK = Clock.fixed(Instant.parse("2026-11-21T04:30:00Z"), ZoneOffset.UTC);
+
+    private RouteEvaluation buildRouteWithSource(Vessel vessel, String slotTimeUtc, String dataSourceMode) {
+        MarineForecastSlot slot = new MarineForecastSlot(
+                slotTimeUtc, "12:00 WITA", "Berawan",
+                28.0, 80.0, "Tenggara", 7.0, 10.0, "Rendah", 0.40, "Barat", 0.70
+        );
+        SafetyEvaluation eval = vessel.evaluateSafety(slot);
+        RouteEvaluation.ZoneSegment seg = new RouteEvaluation.ZoneSegment(
+                "P.AE.09", "Perairan Sinjai", "Sulawesi Selatan", dataSourceMode, slot, eval
+        );
+        return new RouteEvaluation(eval.getStatus(), eval.getRiskScore(), "P.AE.09", "Perairan Sinjai",
+                eval.getSummary(), List.of(seg));
+    }
 
     private RouteEvaluation buildSingleZoneRoute(String code, String name, String province,
                                                  Vessel vessel, double windKt, double waveM,
@@ -153,5 +172,75 @@ class CustomExceptionsAndClearanceTest {
         assertTrue(csv.contains("issued_local_time"));
         assertTrue(csv.contains("KM Sinjai Jaya"));
         assertTrue(csv.contains("WITA"));
+    }
+
+    @Test
+    void liveCurrentForecastProducesNonProvisionalClearance(@TempDir Path tempDir) throws Exception {
+        ClearanceService service = new ClearanceService(tempDir, FRESH_CLOCK);
+        Vessel boat = new SmallFishingBoat("V-1", "KM Sinjai Jaya", 6, true, true);
+
+        SailingClearance c = service.requestClearance(boat, 4,
+                buildRouteWithSource(boat, "2026-11-21 04:00 UTC", "LIVE_BMKG"), "Immediate", false);
+
+        assertEquals("LIVE_BMKG", c.getForecastSource());
+        assertEquals(0, c.getForecastAgeHours());
+        assertFalse(c.isProvisional());
+        assertNull(c.getProvisionalReason());
+        assertTrue(c.getClearanceId().startsWith("CLR-20261121-123000"),
+                "Clearance ID should use the injected clock in WITA, got: " + c.getClearanceId());
+    }
+
+    @Test
+    void outdatedOfflineForecastMarksClearanceProvisional(@TempDir Path tempDir) throws Exception {
+        ClearanceService service = new ClearanceService(tempDir, FRESH_CLOCK);
+        Vessel boat = new SmallFishingBoat("V-1", "KM Sinjai Jaya", 6, true, true);
+
+        // Bundled fallback file issued six weeks before the clearance request
+        SailingClearance c = service.requestClearance(boat, 4,
+                buildRouteWithSource(boat, "2026-10-09 04:00 UTC", "OFFLINE_CACHE"), "Immediate", false);
+
+        assertEquals("OFFLINE_CACHE", c.getForecastSource());
+        assertEquals(43 * 24, c.getForecastAgeHours());
+        assertTrue(c.isProvisional());
+        assertTrue(c.getProvisionalReason().contains("Re-check live BMKG"));
+
+        // A recent offline cache (within the age limit) is still a valid basis for clearance
+        SailingClearance recent = service.requestClearance(boat, 4,
+                buildRouteWithSource(boat, "2026-11-21 03:00 UTC", "OFFLINE_CACHE"), "Immediate", false);
+        assertFalse(recent.isProvisional());
+
+        // Provenance survives a reload and is exported to CSV
+        ClearanceService reloaded = new ClearanceService(tempDir, FRESH_CLOCK);
+        SailingClearance reloadedStale = reloaded.getAllClearances().get(1);
+        assertEquals(c.getProvisionalReason(), reloadedStale.getProvisionalReason());
+        String csv = reloaded.generateCsvContent();
+        assertTrue(csv.lines().findFirst().orElseThrow()
+                .endsWith(",forecast_source,forecast_age_hours,provisional_reason"));
+        assertTrue(csv.contains("\"OFFLINE_CACHE\",1032,"));
+    }
+
+    @Test
+    void simulatedStormDataAlwaysMarksClearanceProvisional(@TempDir Path tempDir) throws Exception {
+        ClearanceService service = new ClearanceService(tempDir, FRESH_CLOCK);
+        Vessel ship = Vessel.create("CargoShip", "V-9", "KM Demo", 40, true, true);
+
+        SailingClearance c = service.requestClearance(ship, 10,
+                buildRouteWithSource(ship, "2026-11-21 04:00 UTC", "SIMULATED_STORM"), "Immediate", false);
+
+        assertEquals("SIMULATED_STORM", c.getForecastSource());
+        assertTrue(c.isProvisional());
+        assertTrue(c.getProvisionalReason().contains("SIMULATED"));
+    }
+
+    @Test
+    void undatedForecastSlotMarksClearanceProvisional(@TempDir Path tempDir) throws Exception {
+        ClearanceService service = new ClearanceService(tempDir, FRESH_CLOCK);
+        Vessel boat = new SmallFishingBoat("V-1", "KM Sinjai Jaya", 6, true, true);
+
+        SailingClearance c = service.requestClearance(boat, 4,
+                buildRouteWithSource(boat, "", "LIVE_BMKG"), "Immediate", false);
+
+        assertNull(c.getForecastAgeHours());
+        assertTrue(c.isProvisional());
     }
 }

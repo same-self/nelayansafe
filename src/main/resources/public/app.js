@@ -48,6 +48,47 @@ function formatStatus(status) {
   return String(status || "UNKNOWN").replaceAll("_", " ");
 }
 
+const FORECAST_SOURCE_LABELS = {
+  LIVE_BMKG: "Live BMKG",
+  OFFLINE_CACHE: "Offline cache",
+  SIMULATED_STORM: "Simulated",
+};
+
+function formatForecastSource(c) {
+  if (!c.forecastSource) return "Not recorded";
+  const label = FORECAST_SOURCE_LABELS[c.forecastSource] || c.forecastSource;
+  const h = c.forecastAgeHours;
+  if (!Number.isFinite(h) || h <= 0) return label;
+  return `${label}, ${h >= 48 ? `${Math.floor(h / 24)} d` : `${h} h`} old`;
+}
+
+function renderForecastProvenanceCell(c) {
+  const source = escapeHtml(formatForecastSource(c));
+  if (!c.provisionalReason) {
+    return `<span class="muted">${source}</span>`;
+  }
+  return `<span class="status-pill pill-CAUTION" title="${escapeHtml(c.provisionalReason)}">PROVISIONAL</span> <small class="muted">${source}</small>`;
+}
+
+// Mirrors ClearanceService.MAX_FORECAST_AGE_HOURS on the server.
+const MAX_FORECAST_AGE_MINUTES = 3 * 60;
+
+function forecastAgeMinutes(timeUtc) {
+  const m = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) UTC$/.exec(String(timeUtc || "").trim());
+  if (!m) return null;
+  const t = Date.parse(`${m[1]}T${m[2]}:00Z`);
+  return Number.isNaN(t) ? null : Math.floor(Math.abs(Date.now() - t) / 60000);
+}
+
+// Returns a short warning when a forecast slot is undated or too far from now, otherwise null.
+function forecastStalenessNote(timeUtc) {
+  const mins = forecastAgeMinutes(timeUtc);
+  if (mins === null) return "Forecast time could not be verified.";
+  if (mins <= MAX_FORECAST_AGE_MINUTES) return null;
+  const h = Math.floor(mins / 60);
+  return `Forecast data is ${h >= 48 ? `${Math.floor(h / 24)} days` : `${h} hours`} out of date (offline fallback).`;
+}
+
 function statusPillClass(status) {
   if (status === "SAFE" || status === "CAUTION" || status === "DO_NOT_SAIL") {
     return `status-pill pill-${status}`;
@@ -130,7 +171,9 @@ function activateTab(tabId, focusTab = false) {
     c.hidden = !isActive;
   });
 
-  if (tabId === "routeTab") {
+  if (tabId === "zoneTab") {
+    centerSelectedHourColumn();
+  } else if (tabId === "routeTab") {
     if (state.routeCodes.length === 0) {
       renderEmptyRouteState();
     } else if (state.routeDirty || !state.lastRouteData) {
@@ -434,6 +477,8 @@ function bindEvents() {
 
   el("simulateStormToggle").addEventListener("change", handleProfileEvaluationChange);
 
+  el("routeZoneAdder").addEventListener("change", syncAddZoneButton);
+
   el("routeZoneFilter").addEventListener("input", () => {
     renderRouteZoneOptions(el("routeZoneFilter").value);
   });
@@ -675,11 +720,10 @@ function renderRouteZoneOptions(filterText) {
     emptyOpt.value = "";
     emptyOpt.textContent = "No matching sea zones found";
     routeAdder.appendChild(emptyOpt);
-    el("addRouteZoneBtn").disabled = true;
+    syncAddZoneButton();
     return;
   }
 
-  el("addRouteZoneBtn").disabled = false;
   matches.forEach((z) => {
     const opt = document.createElement("option");
     opt.value = z.areaCode;
@@ -690,6 +734,15 @@ function renderRouteZoneOptions(filterText) {
   if (prevValue && matches.some((z) => z.areaCode === prevValue)) {
     routeAdder.value = prevValue;
   }
+  syncAddZoneButton();
+}
+
+function syncAddZoneButton() {
+  const btn = el("addRouteZoneBtn");
+  const code = el("routeZoneAdder").value;
+  const alreadyAdded = Boolean(code) && state.routeCodes.includes(code);
+  btn.disabled = !code || alreadyAdded;
+  btn.textContent = alreadyAdded ? "Already in Route" : "+ Add Zone";
 }
 
 async function evaluateActiveZone(refresh) {
@@ -750,6 +803,7 @@ async function evaluateActiveZone(refresh) {
       el("verdictBadge").textContent = "ERROR";
       el("verdictTitle").textContent = `Unable to load forecast: ${err.message}`;
       el("verdictMeta").innerHTML = `<span class="meta-chip">Check BMKG API availability or vessel input values.</span>`;
+      el("verdictStaleNote").classList.add("hidden");
       el("verdictGaugeWrap").innerHTML = renderRiskGaugeHtml(null, "DO_NOT_SAIL", "verdictScore", "Risk Score");
       el("verdictReasons").innerHTML = "";
       el("metricsGrid").innerHTML = "";
@@ -785,7 +839,7 @@ function updateConnectionBadge(mode) {
   badge.className = "badge";
   if (mode === "SIMULATED_STORM") {
     badge.classList.add("badge-sim");
-    badge.textContent = "HIGH-WAVE STORM SIMULATION";
+    badge.textContent = "● STORM SIMULATION";
     badge.title = "High-Wave Storm Simulation active (live BMKG feed is paused for demo testing).";
   } else if (mode === "LIVE_BMKG") {
     badge.classList.add("badge-live");
@@ -820,6 +874,13 @@ function renderZoneVerdict(zone, slot, evalObj) {
     <span class="meta-chip"><strong>Slot:</strong> ${escapeHtml(slot.timeLocal)} (${escapeHtml(slot.timeUtc)})</span>
     <span class="meta-chip"><strong>BMKG Limits:</strong> Wind &lt; ${escapeHtml(evalObj.maxSafeWindKnots)} kt, Wave &lt; ${escapeHtml(evalObj.maxSafeWaveMeters)} m</span>
   `;
+
+  const staleNote = forecastStalenessNote(slot.timeUtc);
+  const staleEl = el("verdictStaleNote");
+  staleEl.classList.toggle("hidden", !staleNote);
+  staleEl.textContent = staleNote
+    ? `⚠ ${staleNote} This verdict is not valid for an actual departure. Re-check live BMKG data.`
+    : "";
 
   el("verdictGaugeWrap").innerHTML = renderRiskGaugeHtml(
     Number(evalObj.riskScore),
@@ -985,7 +1046,8 @@ function render24HourChart(analysis, zone, currentSlot) {
   recBox.className = "callout " + (analysis.recommendedWindow
     ? (analysis.recommendedWindow.windowStatus === "SAFE" ? "callout-safe" : "callout-info")
     : "callout-danger");
-  recBox.textContent = analysis.recommendationMessage;
+  recBox.textContent = analysis.recommendationMessage
+    + (currentSlot && forecastStalenessNote(currentSlot.timeUtc) ? " (Based on outdated forecast data.)" : "");
   state.lastRecommendedWindow = analysis.recommendedWindow
     ? `${analysis.recommendedWindow.startTimeLocal} to ${analysis.recommendedWindow.endTimeLocal}`
     : "Postpone Departure";
@@ -1071,8 +1133,20 @@ function render24HourChart(analysis, zone, currentSlot) {
     chart.appendChild(col);
   });
 
-  // Pre-select the active forecast hour (NOW) on render
+  // Pre-select the active forecast hour (NOW) on render and scroll it into view on narrow screens
   selectHourColumn(defaultSelectIdx, false);
+  centerSelectedHourColumn();
+}
+
+// Scrolls the chart horizontally (never the page) so the selected hour sits in the middle.
+// No-op while the Zone tab is hidden; activateTab calls it again when the tab is shown.
+function centerSelectedHourColumn() {
+  const chart = el("hourlyChart");
+  const col = chart?.querySelector(".hour-col-selected");
+  if (!col || chart.clientWidth === 0 || chart.scrollWidth <= chart.clientWidth) return;
+  const chartRect = chart.getBoundingClientRect();
+  const colRect = col.getBoundingClientRect();
+  chart.scrollLeft += (colRect.left - chartRect.left) - (chartRect.width - colRect.width) / 2;
 }
 
 function renderRouteChips() {
@@ -1084,6 +1158,7 @@ function renderRouteChips() {
   el("clearRouteBtn").disabled = count === 0;
   el("analyzeRouteBtn").disabled = count === 0;
   el("useRouteForClearanceBtn").disabled = count === 0;
+  syncAddZoneButton();
 
   if (count === 0) {
     const note = document.createElement("span");
@@ -1147,6 +1222,10 @@ async function analyzeRoute(forceRefresh = false) {
   btn.textContent = "Analyzing...";
   box.classList.add("is-loading");
   grid.classList.add("is-loading");
+  if (!grid.querySelector(".segment-card")) {
+    const n = state.routeCodes.length;
+    grid.innerHTML = `<div class="empty-state-box">Fetching BMKG forecasts for ${n} sea zone${n === 1 ? "" : "s"}...</div>`;
+  }
 
   try {
     const res = await fetch("/api/route", {
@@ -1175,7 +1254,11 @@ async function analyzeRoute(forceRefresh = false) {
     pill.textContent = formatStatus(re.overallStatus);
 
     el("routeSummaryText").textContent = re.summary;
-    el("routeBottleneckMeta").textContent = `Bottleneck Zone: ${re.bottleneckAreaName} (${re.bottleneckAreaCode})`;
+    const staleCount = (re.segments || []).filter((seg) => forecastStalenessNote(seg.currentSlot?.timeUtc)).length;
+    el("routeBottleneckMeta").textContent = `Bottleneck Zone: ${re.bottleneckAreaName} (${re.bottleneckAreaCode})`
+      + (staleCount > 0
+        ? ` • ⚠ ${staleCount} of ${re.segments.length} zone${re.segments.length === 1 ? "" : "s"} use outdated forecast data. Re-check live BMKG before departure.`
+        : "");
     el("routeGaugeWrap").innerHTML = renderRiskGaugeHtml(
       Number(re.highestRiskScore),
       re.overallStatus,
@@ -1186,6 +1269,7 @@ async function analyzeRoute(forceRefresh = false) {
     grid.innerHTML = "";
     (re.segments || []).forEach((seg, i) => {
       const isBottleneck = seg.areaCode === re.bottleneckAreaCode;
+      const segStale = forecastStalenessNote(seg.currentSlot?.timeUtc);
       const card = document.createElement("div");
       card.className = isBottleneck
         ? `segment-card segment-bottleneck segment-bottleneck-${seg.evaluation.status}`
@@ -1194,7 +1278,10 @@ async function analyzeRoute(forceRefresh = false) {
       card.innerHTML = `
         <div class="segment-card-header">
           <span class="${statusPillClass(seg.evaluation.status)}">Segment ${i + 1}: ${escapeHtml(formatStatus(seg.evaluation.status))}</span>
-          ${isBottleneck ? `<span class="bottleneck-badge">BOTTLENECK</span>` : ""}
+          <span class="segment-tags">
+            ${segStale ? `<span class="stale-tag" title="${escapeHtml(segStale)}">OUTDATED DATA</span>` : ""}
+            ${isBottleneck ? `<span class="bottleneck-badge">BOTTLENECK</span>` : ""}
+          </span>
         </div>
         <h4 class="segment-title">${escapeHtml(seg.areaName)} (${escapeHtml(seg.areaCode)})</h4>
         <p class="muted segment-meta">${escapeHtml(seg.province)} • Slot: ${escapeHtml(seg.currentSlot.timeLocal)} • Risk Score: <strong>${escapeHtml(seg.evaluation.riskScore)}/100</strong></p>
@@ -1373,6 +1460,7 @@ function renderClearanceGuardrails(v, targetCodes) {
   const cautionAck = el("cautionAckCheckbox").checked;
 
   let activeConditionStatus = null;
+  let staleNote = null;
   if (state.clearanceScope === "multiZone") {
     if (targetCodes.length === 0) {
       weatherStatus = "BLOCK";
@@ -1385,10 +1473,14 @@ function renderClearanceGuardrails(v, targetCodes) {
       weatherDetail = "Refreshing multi-zone forecast evaluation for current vessel profile.";
     } else {
       activeConditionStatus = state.lastRouteData.overallStatus;
+      staleNote = (state.lastRouteData.segments || [])
+        .map((seg) => forecastStalenessNote(seg.currentSlot?.timeUtc))
+        .find(Boolean) || null;
     }
   } else {
     if (state.lastEvalData?.currentEvaluation) {
       activeConditionStatus = state.lastEvalData.currentEvaluation.status;
+      staleNote = forecastStalenessNote(state.lastEvalData.currentSlot?.timeUtc);
     }
   }
 
@@ -1421,6 +1513,17 @@ function renderClearanceGuardrails(v, targetCodes) {
       weatherPillClass = "pill-pass";
       weatherTitle = "Sea Conditions Safe";
       weatherDetail = "All wave, wind, and current parameters remain safely below caution buffers.";
+    }
+
+    // Outdated data never blocks (the server issues a PROVISIONAL clearance), but it must not show as a clean PASS.
+    if (staleNote && !isSim && activeConditionStatus !== "DO_NOT_SAIL") {
+      if (weatherStatus === "PASS") {
+        weatherStatus = "WARN";
+        weatherClass = "guardrail-warn";
+        weatherPillClass = "pill-warn";
+        weatherTitle = "Forecast Outdated";
+      }
+      weatherDetail = `${staleNote} Clearance will be issued as PROVISIONAL. ${weatherDetail}`;
     }
   }
 
@@ -1560,7 +1663,8 @@ async function submitClearance() {
         </div>
         <div class="clearance-result-body">
           <p><strong>${escapeHtml(c.vesselName)}</strong> (${escapeHtml(c.vesselType)}) cleared for voyage along <strong>${escapeHtml((c.routeZoneCodes || []).join(" → "))}</strong>.</p>
-          <p>Status: <span class="${statusPillClass(c.safetyStatus)}">${escapeHtml(formatStatus(c.safetyStatus))}</span> &bull; Risk Score: <strong>${escapeHtml(c.riskScore)}/100</strong> &bull; Departure Timezone: <strong>${escapeHtml(depTz)}</strong> &bull; Issued: <strong>${escapeHtml(c.issuedTimestampLocal)}</strong></p>
+          <p>Status: <span class="${statusPillClass(c.safetyStatus)}">${escapeHtml(formatStatus(c.safetyStatus))}</span> &bull; Risk Score: <strong>${escapeHtml(c.riskScore)}/100</strong> &bull; Departure Timezone: <strong>${escapeHtml(depTz)}</strong> &bull; Issued: <strong>${escapeHtml(c.issuedTimestampLocal)}</strong> &bull; Forecast: <strong>${escapeHtml(formatForecastSource(c))}</strong></p>
+          ${c.provisionalReason ? `<p class="clearance-provisional"><span class="status-pill pill-CAUTION">PROVISIONAL</span> ${escapeHtml(c.provisionalReason)}</p>` : ""}
         </div>
       </div>
     `;
@@ -1600,7 +1704,7 @@ async function loadClearanceLogs() {
     if (clearances.length === 0) {
       tbody.innerHTML = `
         <tr class="empty-state-row">
-          <td colspan="7">No sailing clearances issued yet. Request a clearance above to save a persistent log entry.</td>
+          <td colspan="8">No sailing clearances issued yet. Request a clearance above to save a persistent log entry.</td>
         </tr>
       `;
       return;
@@ -1616,6 +1720,7 @@ async function loadClearanceLogs() {
         <td>${escapeHtml((c.routeZoneCodes || []).join(" → "))}</td>
         <td><strong>${escapeHtml(c.riskScore)}</strong>/100</td>
         <td><span class="${statusPillClass(c.safetyStatus)}">${escapeHtml(formatStatus(c.safetyStatus))}</span></td>
+        <td>${renderForecastProvenanceCell(c)}</td>
       `;
       tbody.appendChild(tr);
     });
@@ -1623,7 +1728,7 @@ async function loadClearanceLogs() {
     if (countBadge) countBadge.textContent = "0 records";
     tbody.innerHTML = `
       <tr class="empty-state-row">
-        <td colspan="7">Unable to load clearance logs: ${escapeHtml(err.message)}</td>
+        <td colspan="8">Unable to load clearance logs: ${escapeHtml(err.message)}</td>
       </tr>
     `;
   }

@@ -152,6 +152,10 @@ public final class IndonesianTimezoneResolver {
     }
 
     public static String formatLogNow(TimezoneInfo tz) {
-        return ZonedDateTime.now(tz.zoneId()).format(LOG_DATE_TIME_FMT) + " " + tz.abbreviation();
+        return formatLog(ZonedDateTime.now(tz.zoneId()), tz);
+    }
+
+    public static String formatLog(ZonedDateTime time, TimezoneInfo tz) {
+        return time.withZoneSameInstant(tz.zoneId()).format(LOG_DATE_TIME_FMT) + " " + tz.abbreviation();
     }
 }

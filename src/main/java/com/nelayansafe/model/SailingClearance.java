@@ -26,6 +26,13 @@ public class SailingClearance {
     private String issuedTimestampLocal;
     private String departureTimezone;
 
+    /** Worst data source across route segments: LIVE_BMKG, OFFLINE_CACHE or SIMULATED_STORM. */
+    private String forecastSource;
+    /** Largest gap, in whole hours, between issue time and the forecast slot used for any segment. */
+    private Integer forecastAgeHours;
+    /** Non-null when the clearance was issued on simulated, outdated or undated forecast data. */
+    private String provisionalReason;
+
     public SailingClearance(String clearanceId, Vessel vessel, int crewCount,
                             List<String> routeZoneCodes, List<String> routeZoneNames,
                             int riskScore, SafetyStatus safetyStatus,
@@ -75,4 +82,14 @@ public class SailingClearance {
     public boolean isCautionAcknowledged() { return cautionAcknowledged; }
     public String getIssuedTimestampLocal() { return issuedTimestampLocal; }
     public String getDepartureTimezone() { return departureTimezone; }
+    public String getForecastSource() { return forecastSource; }
+    public Integer getForecastAgeHours() { return forecastAgeHours; }
+    public String getProvisionalReason() { return provisionalReason; }
+    public boolean isProvisional() { return provisionalReason != null; }
+
+    public void setForecastProvenance(String forecastSource, Integer forecastAgeHours, String provisionalReason) {
+        this.forecastSource = forecastSource;
+        this.forecastAgeHours = forecastAgeHours;
+        this.provisionalReason = provisionalReason;
+    }
 }
